@@ -39,6 +39,6 @@ claim there has a test in `tests/safety.test.ts`.
 
 ## Language
 
-README, tool names, tool descriptions and messages returned to the agent are in English. Code
-comments, test titles and commits are in Rioplatense Spanish. Commits: `tipo: <asunto en español>`
-(`feat`, `fix`, `docs`, `test`, `chore`), with the why in the body.
+Everything is in English: the README, code, comments, test titles, commits, and PR titles and
+bodies. Commits: `type: subject` (`feat`, `fix`, `docs`, `test`, `refactor`, `chore`), with the why
+in the body.
