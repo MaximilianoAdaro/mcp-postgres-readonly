@@ -22,7 +22,7 @@ test suite that runs against a real Postgres.
 ```json
 {
   "columns": ["status", "n"],
-  "rows": [{ "status": "paid", "n": 3 }, { "status": "pending", "n": 2 }],
+  "rows": [{ "status": "paid", "n": "3" }, { "status": "pending", "n": "2" }],
   "row_count": 2,
   "truncated": false,
   "truncated_by": null
