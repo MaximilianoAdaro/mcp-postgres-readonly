@@ -3,19 +3,19 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { countCustomers, seed, TEST_URL } from "./helpers"
 
-// De punta a punta: levanta el server como lo haría Claude Desktop (un proceso
-// hijo que habla MCP por stdio) y llama a cada tool con el cliente del SDK.
+// End to end: starts the server the way Claude Desktop would (a child process
+// that speaks MCP over stdio) and calls each tool with the SDK's client.
 
 let client: Client
 let transport: StdioClientTransport
 let stderr = ""
 
-type Resultado = { isError: boolean; text: string }
+type ToolResult = { isError: boolean; text: string }
 
 async function call(
   name: string,
   args: Record<string, unknown>,
-): Promise<Resultado> {
+): Promise<ToolResult> {
   const result = await client.callTool({ name, arguments: args })
   const content = Array.isArray(result.content) ? result.content : []
   const first: unknown = content[0]
@@ -48,8 +48,8 @@ afterAll(async () => {
   await client.close()
 })
 
-describe("server MCP por stdio", () => {
-  test("publica exactamente las cinco tools, todas de sólo lectura", async () => {
+describe("MCP server over stdio", () => {
+  test("publishes exactly the five tools, all read-only", async () => {
     const { tools } = await client.listTools()
     expect(tools.map((t) => t.name).sort()).toEqual([
       "describe_table",
@@ -88,9 +88,9 @@ describe("server MCP por stdio", () => {
   test("describe_table", async () => {
     const out = await call("describe_table", { table: "order_items" })
     expect(out.isError).toBe(false)
-    const tabla = JSON.parse(out.text)
-    expect(tabla.primary_key).toEqual(["order_id", "line_no"])
-    expect(tabla.foreign_keys[0].references_table).toBe("orders")
+    const table = JSON.parse(out.text)
+    expect(table.primary_key).toEqual(["order_id", "line_no"])
+    expect(table.foreign_keys[0].references_table).toBe("orders")
   })
 
   test("query", async () => {
@@ -109,9 +109,9 @@ describe("server MCP por stdio", () => {
   test("sample_rows", async () => {
     const out = await call("sample_rows", { table: "customers", limit: 2 })
     expect(out.isError).toBe(false)
-    const muestra = JSON.parse(out.text)
-    expect(muestra.row_count).toBe(2)
-    expect(muestra.truncated).toBe(true)
+    const sample = JSON.parse(out.text)
+    expect(sample.row_count).toBe(2)
+    expect(sample.truncated).toBe(true)
   })
 
   test("explain", async () => {
@@ -122,28 +122,28 @@ describe("server MCP por stdio", () => {
     expect(JSON.parse(out.text).plan).toContain("customers")
   })
 
-  test("una escritura vuelve como error de tool y no cambia nada", async () => {
-    const directo = await call("query", { sql: "DELETE FROM shop.customers" })
-    expect(directo.isError).toBe(true)
-    expect(directo.text).toMatch(/only SELECT/i)
+  test("a write comes back as a tool error and changes nothing", async () => {
+    const direct = await call("query", { sql: "DELETE FROM shop.customers" })
+    expect(direct.isError).toBe(true)
+    expect(direct.text).toMatch(/only SELECT/i)
 
-    const porCte = await call("query", {
+    const viaCte = await call("query", {
       sql: "WITH gone AS (DELETE FROM shop.customers RETURNING *) SELECT * FROM gone",
     })
-    expect(porCte.isError).toBe(true)
-    expect(porCte.text).toContain("25006")
-    expect(porCte.text).toMatch(/read-only transaction/)
+    expect(viaCte.isError).toBe(true)
+    expect(viaCte.text).toContain("25006")
+    expect(viaCte.text).toMatch(/read-only transaction/)
 
     expect(await countCustomers()).toBe(5)
   })
 
-  test("los inputs se validan con el esquema: límite fuera de rango", async () => {
+  test("inputs are validated with the schema: out-of-range limit", async () => {
     const out = await call("query", { sql: "SELECT 1", limit: 1001 })
     expect(out.isError).toBe(true)
     expect(out.text).toMatch(/limit/)
   })
 
-  test("un esquema fuera de la allowlist vuelve como error de tool", async () => {
+  test("a schema outside the allowlist comes back as a tool error", async () => {
     const out = await call("sample_rows", {
       schema: "shop_internal",
       table: "api_keys",
@@ -153,14 +153,14 @@ describe("server MCP por stdio", () => {
     expect(out.text).not.toContain("not-for-agents")
   })
 
-  test("ni stderr ni las respuestas traen la cadena de conexión", async () => {
+  test("neither stderr nor the responses carry the connection string", async () => {
     const password = new URL(TEST_URL).password
-    const out = await call("query", { sql: "SELECT 1 FROM no_existe" })
+    const out = await call("query", { sql: "SELECT 1 FROM does_not_exist" })
     expect(out.isError).toBe(true)
     expect(stderr).toContain("ready")
-    for (const texto of [stderr, out.text]) {
-      expect(texto).not.toContain(TEST_URL)
-      expect(texto).not.toContain(`:${password}@`)
+    for (const text of [stderr, out.text]) {
+      expect(text).not.toContain(TEST_URL)
+      expect(text).not.toContain(`:${password}@`)
     }
   })
 })

@@ -1,7 +1,8 @@
--- Esquema de demo: una tienda mínima con FKs, para probar las cinco tools.
--- Lo carga la suite (tests/helpers.ts) y sirve para probar el server a mano:
+-- Demo schema: a minimal shop with FKs, to try out the five tools.
+-- The suite loads it (tests/helpers.ts) and it works for trying the server by
+-- hand:
 --   psql "$DATABASE_URL" -f demo/seed.sql
--- OJO: borra y recrea el esquema `shop`.
+-- WARNING: it drops and recreates the `shop` schema.
 DROP SCHEMA IF EXISTS shop CASCADE;
 CREATE SCHEMA shop;
 
@@ -64,7 +65,7 @@ INSERT INTO shop.order_items (order_id, line_no, sku, quantity, unit_price) VALU
   (8, 1, 'KEYBOARD-01', 1,  89.90),
   (8, 2, 'WEBCAM-HD',   1,  59.00);
 
--- Sin esto `reltuples` queda en -1 y list_tables no tiene estimación.
+-- Without this `reltuples` stays at -1 and list_tables has no estimate.
 ANALYZE shop.customers;
 ANALYZE shop.orders;
 ANALYZE shop.order_items;

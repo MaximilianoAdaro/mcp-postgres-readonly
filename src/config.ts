@@ -1,16 +1,17 @@
 import { readFileSync } from "node:fs"
 import { z } from "zod"
 
-// El único lugar que lee `process.env` (Biome lo prohíbe en el resto de
-// `src/`): una variable que falta o viene mal corta el arranque acá, con un
-// mensaje, y no a mitad de una llamada del agente.
+// The only place that reads `process.env` (Biome forbids it in the rest of
+// `src/`): a missing or malformed variable stops startup here, with a
+// message, and not halfway through an agent call.
 
-const entero = (minimo: number, maximo: number, porDefecto: number) =>
-  z.coerce.number().int().min(minimo).max(maximo).default(porDefecto)
+const integer = (min: number, max: number, defaultValue: number) =>
+  z.coerce.number().int().min(min).max(max).default(defaultValue)
 
-const esquema = z.object({
-  // Mensaje fijo: el de Zod por defecto no repite el valor, pero uno escrito
-  // a mano deja claro que la URL (con su contraseña) nunca viaja en un error.
+const schema = z.object({
+  // Fixed message: Zod's default one does not repeat the value, but a
+  // hand-written one makes it clear the URL (with its password) never travels
+  // in an error.
   DATABASE_URL: z
     .string({ error: "is required" })
     .regex(/^postgres(ql)?:\/\/\S+$/, {
@@ -19,34 +20,35 @@ const esquema = z.object({
   MCP_PG_SCHEMAS: z
     .string()
     .default("public")
-    .transform((lista) => [
+    .transform((list) => [
       ...new Set(
-        lista
+        list
           .split(",")
-          .map((nombre) => nombre.trim())
-          .filter((nombre) => nombre !== ""),
+          .map((name) => name.trim())
+          .filter((name) => name !== ""),
       ),
     ])
-    .refine((nombres) => nombres.length > 0, {
+    .refine((names) => names.length > 0, {
       error: "must name at least one schema",
     }),
-  MCP_PG_STATEMENT_TIMEOUT_MS: entero(1, 600_000, 5000),
-  MCP_PG_MAX_BYTES: entero(1024, 10_485_760, 262_144),
-  // Sin default a propósito: ausente, decide el `sslmode` de DATABASE_URL (y
-  // sin `sslmode` no hay TLS), que es lo que el server hacía antes de tener
-  // esta variable. Un default `require` rompería todo `postgres://localhost`.
+  MCP_PG_STATEMENT_TIMEOUT_MS: integer(1, 600_000, 5000),
+  MCP_PG_MAX_BYTES: integer(1024, 10_485_760, 262_144),
+  // No default on purpose: unset, the `sslmode` in DATABASE_URL decides (and
+  // without `sslmode` there is no TLS), which is what the server did before
+  // this variable existed. A `require` default would break every
+  // `postgres://localhost`.
   MCP_PG_SSL: z
     .enum(["disable", "require", "verify-full"], {
       error: "must be disable, require or verify-full",
     })
     .optional(),
-  // Se lee acá y no al conectar: una ruta mal escrita corta el arranque, no la
-  // primera llamada del agente. El mensaje no repite la ruta ni el motivo.
+  // Read here and not on connect: a mistyped path stops startup, not the
+  // agent's first call. The message repeats neither the path nor the reason.
   MCP_PG_SSL_CA_FILE: z
     .string()
-    .transform((ruta, ctx) => {
+    .transform((path, ctx) => {
       try {
-        return readFileSync(ruta, "utf8")
+        return readFileSync(path, "utf8")
       } catch {
         ctx.addIssue({
           code: "custom",
@@ -56,42 +58,44 @@ const esquema = z.object({
       }
     })
     .optional(),
-  MCP_PG_POOL_MAX: entero(1, 100, 4),
-  MCP_PG_CONNECT_TIMEOUT_S: entero(1, 300, 10),
+  MCP_PG_POOL_MAX: integer(1, 100, 4),
+  MCP_PG_CONNECT_TIMEOUT_S: integer(1, 300, 10),
 })
 
 export type SslMode = "disable" | "require" | "verify-full"
 
 export type Config = {
   databaseUrl: string
-  /** Allowlist de esquemas: las tools no tocan nada fuera de estos. */
+  /** Schema allowlist: the tools touch nothing outside these. */
   schemas: string[]
   statementTimeoutMs: number
-  /** Tope de bytes (JSON) de las filas que devuelve una llamada. */
+  /** Byte cap (JSON) on the rows one call returns. */
   maxBytes: number
-  /** `undefined`: decide el `sslmode` de `databaseUrl`, como hace el driver. */
+  /** `undefined`: the `sslmode` in `databaseUrl` decides, as the driver does. */
   ssl: SslMode | undefined
-  /** Contenido PEM de `MCP_PG_SSL_CA_FILE`; sólo con `ssl: "verify-full"`. */
+  /** PEM content of `MCP_PG_SSL_CA_FILE`; only with `ssl: "verify-full"`. */
   sslCa: string | undefined
-  /** Conexiones simultáneas que el server le abre a Postgres, como mucho. */
+  /** Simultaneous connections the server opens to Postgres, at most. */
   poolMax: number
   connectTimeoutS: number
 }
 
-// Una variable exportada vacía (`MCP_PG_SCHEMAS=`) cuenta como ausente: si no,
-// le gana al default y Zod la rechaza con un error que no dice qué pasó.
-function sinVacias(entorno: NodeJS.ProcessEnv): Record<string, string> {
+// An exported empty variable (`MCP_PG_SCHEMAS=`) counts as unset: otherwise it
+// wins over the default and Zod rejects it with an error that does not say
+// what happened.
+function withoutEmpty(environment: NodeJS.ProcessEnv): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(entorno).filter(
-      (par): par is [string, string] => par[1] !== undefined && par[1] !== "",
+    Object.entries(environment).filter(
+      (pair): pair is [string, string] =>
+        pair[1] !== undefined && pair[1] !== "",
     ),
   )
 }
 
-export function readConfig(entorno: NodeJS.ProcessEnv): Config {
-  const env = esquema.parse(sinVacias(entorno))
-  // Una CA que no se va a usar es una verificación que el operador cree tener
-  // y no tiene: mejor no arrancar.
+export function readConfig(environment: NodeJS.ProcessEnv): Config {
+  const env = schema.parse(withoutEmpty(environment))
+  // A CA that will not be used is a verification the operator believes they
+  // have and do not: better not to start.
   if (
     env.MCP_PG_SSL_CA_FILE !== undefined &&
     env.MCP_PG_SSL !== "verify-full"
@@ -120,14 +124,14 @@ export function readConfigFromEnv(): Config {
   return readConfig(process.env)
 }
 
-// Lo que se imprime si la configuración no valida: nombre de la variable y
-// qué se esperaba, nunca el valor recibido.
+// What gets printed if the configuration does not validate: the variable's
+// name and what was expected, never the value received.
 export function configErrorMessage(error: unknown): string {
   if (error instanceof z.ZodError) {
-    const lineas = error.issues.map(
+    const lines = error.issues.map(
       (issue) => `  ${issue.path.join(".")}: ${issue.message}`,
     )
-    return `Invalid configuration:\n${lineas.join("\n")}`
+    return `Invalid configuration:\n${lines.join("\n")}`
   }
   return "Invalid configuration."
 }

@@ -19,49 +19,50 @@ import {
 import { ToolError } from "./errors"
 import { assertSingleSelect } from "./guard"
 
-// Las cinco tools, como funciones comunes: reciben argumentos ya validados y
-// devuelven el objeto que el server serializa. `server.ts` las registra en MCP;
-// los tests las llaman directo.
+// The five tools, as plain functions: they take already-validated arguments
+// and return the object the server serializes. `server.ts` registers them in
+// MCP; the tests call them directly.
 
 export const QUERY_DEFAULT_LIMIT = 100
 export const QUERY_MAX_LIMIT = 1000
 export const SAMPLE_DEFAULT_LIMIT = 10
 export const SAMPLE_MAX_LIMIT = 100
 
-// Junta los esquemas de todas las relaciones que toca un plan de EXPLAIN
-// (FORMAT JSON, VERBOSE): cada nodo que lee una tabla trae "Relation Name" y
-// "Schema", incluidos los de subplanes y los de adentro de una vista.
-function planSchemas(nodo: unknown, encontrados: Set<string>): Set<string> {
-  if (Array.isArray(nodo)) {
-    for (const hijo of nodo) planSchemas(hijo, encontrados)
-  } else if (nodo !== null && typeof nodo === "object") {
-    const registro: Record<string, unknown> = { ...nodo }
-    const esquema = registro.Schema
-    if ("Relation Name" in registro && typeof esquema === "string") {
-      encontrados.add(esquema)
+// Collects the schemas of every relation an EXPLAIN plan touches (FORMAT JSON,
+// VERBOSE): each node that reads a table carries "Relation Name" and "Schema",
+// including those of subplans and those inside a view.
+function planSchemas(node: unknown, found: Set<string>): Set<string> {
+  if (Array.isArray(node)) {
+    for (const child of node) planSchemas(child, found)
+  } else if (node !== null && typeof node === "object") {
+    const record: Record<string, unknown> = { ...node }
+    const schema = record.Schema
+    if ("Relation Name" in record && typeof schema === "string") {
+      found.add(schema)
     }
-    for (const valor of Object.values(registro)) planSchemas(valor, encontrados)
+    for (const value of Object.values(record)) planSchemas(value, found)
   }
-  return encontrados
+  return found
 }
 
-// La allowlist para SQL libre: en vez de parsear el texto, se le pide el plan a
-// Postgres y se mira qué tablas va a leer de verdad. Cubre nombres sin esquema,
-// subconsultas, CTEs y vistas. No cubre lo que una función lea por dentro: para
-// eso el límite es el rol de la base (ver README).
+// The allowlist for free-form SQL: instead of parsing the text, it asks
+// Postgres for the plan and looks at which tables it will actually read. It
+// covers unqualified names, subqueries, CTEs and views. It does not cover what
+// a function reads internally: for that the boundary is the database role (see
+// README).
 async function assertPlanSchemas(
   tx: Tx,
   config: Config,
   sql: string,
 ): Promise<void> {
-  const [fila] = await runExtended(tx, `EXPLAIN (VERBOSE, FORMAT JSON) ${sql}`)
-  const plan: unknown = fila?.["QUERY PLAN"]
-  // Sin plan no hay forma de saber qué lee la query: se rechaza.
+  const [row] = await runExtended(tx, `EXPLAIN (VERBOSE, FORMAT JSON) ${sql}`)
+  const plan: unknown = row?.["QUERY PLAN"]
+  // Without a plan there is no way to know what the query reads: reject it.
   if (!Array.isArray(plan)) {
     throw new ToolError("Postgres returned an unexpected EXPLAIN result.")
   }
-  const usados = planSchemas(plan, new Set<string>())
-  for (const esquema of usados) assertSchemaAllowed(config, esquema)
+  const used = planSchemas(plan, new Set<string>())
+  for (const schema of used) assertSchemaAllowed(config, schema)
 }
 
 export function createTools(db: Db, config: Config) {
@@ -77,14 +78,14 @@ export function createTools(db: Db, config: Config) {
 
     async describeTable(args: { schema?: string | undefined; table: string }) {
       return db.readOnly(async (tx) => {
-        const { oid, ...tabla } = await resolveTable(
+        const { oid, ...table } = await resolveTable(
           tx,
           config,
           args.schema ?? defaultSchema,
           args.table,
         )
         return {
-          ...tabla,
+          ...table,
           columns: [...(await listColumns(tx, oid))],
           primary_key: await primaryKey(tx, oid),
           foreign_keys: [...(await listForeignKeys(tx, oid))],
@@ -115,9 +116,9 @@ export function createTools(db: Db, config: Config) {
       limit?: number | undefined
     }): Promise<Capped> {
       return db.readOnly(async (tx) => {
-        // Los nombres que se citan salen del catálogo, no de los argumentos:
-        // si la tabla no existe tal cual, no se arma ningún SQL.
-        const tabla = await resolveTable(
+        // The names that get quoted come from the catalog, not from the
+        // arguments: if the table does not exist as given, no SQL is built.
+        const table = await resolveTable(
           tx,
           config,
           args.schema ?? defaultSchema,
@@ -125,7 +126,7 @@ export function createTools(db: Db, config: Config) {
         )
         return runCapped(
           tx,
-          `SELECT * FROM ${quoteIdent(tabla.schema)}.${quoteIdent(tabla.name)}`,
+          `SELECT * FROM ${quoteIdent(table.schema)}.${quoteIdent(table.name)}`,
           Math.min(args.limit ?? SAMPLE_DEFAULT_LIMIT, SAMPLE_MAX_LIMIT),
           config.maxBytes,
         )
@@ -136,15 +137,15 @@ export function createTools(db: Db, config: Config) {
       assertSingleSelect(args.sql)
       return db.readOnly(async (tx) => {
         await assertPlanSchemas(tx, config, args.sql)
-        // La lista de opciones va siempre explícita: sin ella, un SQL que
-        // empieza con paréntesis se leería como las opciones de EXPLAIN. Y
-        // nunca ANALYZE: EXPLAIN ANALYZE ejecuta la sentencia.
-        const filas = await runExtended(tx, `EXPLAIN (FORMAT TEXT) ${args.sql}`)
-        const lineas = filas.map((fila) => fila["QUERY PLAN"])
-        if (!lineas.every((linea) => typeof linea === "string")) {
+        // The option list is always explicit: without it, SQL that starts
+        // with a parenthesis would be read as EXPLAIN's options. And never
+        // ANALYZE: EXPLAIN ANALYZE executes the statement.
+        const rows = await runExtended(tx, `EXPLAIN (FORMAT TEXT) ${args.sql}`)
+        const lines = rows.map((row) => row["QUERY PLAN"])
+        if (!lines.every((line) => typeof line === "string")) {
           throw new ToolError("Postgres returned an unexpected EXPLAIN result.")
         }
-        return { plan: lineas.join("\n") }
+        return { plan: lines.join("\n") }
       })
     },
   }

@@ -6,67 +6,67 @@ import { createDb } from "../src/db"
 import { safeMessage } from "../src/errors"
 import { pgCode, rejection, TEST_URL, testConfig } from "./helpers"
 
-// Contra `db-test-tls` de compose.yaml: un Postgres que sólo acepta TLS
-// (pg_hba sin línea `host`), con un certificado firmado por una CA propia que
-// vale para `localhost` y no para `127.0.0.1`. Los certificados los genera el
-// contenedor al arrancar (tests/tls/entrypoint.sh) y deja los públicos en
-// tests/tls/out.
+// Against `db-test-tls` of compose.yaml: a Postgres that only accepts TLS
+// (pg_hba without a `host` line), with a certificate signed by its own CA that
+// is valid for `localhost` and not for `127.0.0.1`. The container generates
+// the certificates at startup (tests/tls/entrypoint.sh) and leaves the public
+// ones in tests/tls/out.
 
-const PUERTO = process.env.TEST_PG_TLS_PORT || "54330"
-const USUARIO = "lector_tls"
-const CLAVE = "s3cr3t-tls-p4ss"
+const PORT = process.env.TEST_PG_TLS_PORT || "54330"
+const USER = "reader_tls"
+const PASSWORD = "s3cr3t-tls-p4ss"
 const CA = readFileSync("tests/tls/out/ca.crt", "utf8")
-const OTRA_CA = readFileSync("tests/tls/out/otra-ca.crt", "utf8")
+const OTHER_CA = readFileSync("tests/tls/out/other-ca.crt", "utf8")
 
 function url(host: string, query = ""): string {
-  return `postgresql://${USUARIO}:${CLAVE}@${host}:${PUERTO}/test${query}`
+  return `postgresql://${USER}:${PASSWORD}@${host}:${PORT}/test${query}`
 }
 
-function configTls(host: string, extra: Partial<Config> = {}, query = "") {
+function tlsConfig(host: string, extra: Partial<Config> = {}, query = "") {
   return testConfig({ databaseUrl: url(host, query), ...extra })
 }
 
-type Sesion = { ssl: boolean; version: string | null }
+type Session = { ssl: boolean; version: string | null }
 
-// Lo que el propio servidor dice de la conexión por la que se le pregunta.
-async function sesion(config: Config): Promise<Sesion> {
+// What the server itself says about the connection it is asked through.
+async function session(config: Config): Promise<Session> {
   const db = createDb(config)
   try {
     return await db.readOnly(async (tx) => {
-      const [fila] = await tx<Sesion[]>`
+      const [row] = await tx<Session[]>`
         select ssl, version from pg_stat_ssl where pid = pg_backend_pid()
       `
-      if (!fila) throw new Error("pg_stat_ssl no devolvió la sesión")
-      return fila
+      if (!row) throw new Error("pg_stat_ssl did not return the session")
+      return row
     })
   } finally {
     await db.close()
   }
 }
 
-// El error con el que falla la conexión y el texto que vería el agente.
-async function rechazo(
+// The error the connection fails with and the text the agent would see.
+async function refusal(
   config: Config,
-): Promise<{ error: Error; mensaje: string }> {
-  const error = await rejection(sesion(config))
-  const mensaje = safeMessage(error, config)
-  // Ningún mensaje de este archivo puede filtrar la cadena de conexión.
-  expect(mensaje).not.toContain(CLAVE)
-  expect(mensaje).not.toContain(USUARIO)
-  expect(mensaje).not.toContain(config.databaseUrl)
-  expect(mensaje).not.toContain("postgresql://")
-  return { error, mensaje }
+): Promise<{ error: Error; message: string }> {
+  const error = await rejection(session(config))
+  const message = safeMessage(error, config)
+  // No message in this file may leak the connection string.
+  expect(message).not.toContain(PASSWORD)
+  expect(message).not.toContain(USER)
+  expect(message).not.toContain(config.databaseUrl)
+  expect(message).not.toContain("postgresql://")
+  return { error, message }
 }
 
 beforeAll(async () => {
   const admin = postgres(
-    `postgresql://postgres:postgres@localhost:${PUERTO}/test`,
+    `postgresql://postgres:postgres@localhost:${PORT}/test`,
     { max: 1, ssl: "require", onnotice: () => {} },
   )
   try {
     await admin.unsafe(`
-      DROP ROLE IF EXISTS ${USUARIO};
-      CREATE ROLE ${USUARIO} LOGIN PASSWORD '${CLAVE}';
+      DROP ROLE IF EXISTS ${USER};
+      CREATE ROLE ${USER} LOGIN PASSWORD '${PASSWORD}';
     `)
   } finally {
     await admin.end()
@@ -75,107 +75,107 @@ beforeAll(async () => {
 
 afterAll(async () => {
   const admin = postgres(
-    `postgresql://postgres:postgres@localhost:${PUERTO}/test`,
+    `postgresql://postgres:postgres@localhost:${PORT}/test`,
     { max: 1, ssl: "require", onnotice: () => {} },
   )
   try {
-    await admin.unsafe(`DROP ROLE IF EXISTS ${USUARIO}`)
+    await admin.unsafe(`DROP ROLE IF EXISTS ${USER}`)
   } finally {
     await admin.end()
   }
 })
 
 describe("MCP_PG_SSL=require", () => {
-  test("conecta cifrado: pg_stat_ssl lo confirma", async () => {
-    const s = await sesion(configTls("localhost", { ssl: "require" }))
+  test("connects encrypted: pg_stat_ssl confirms it", async () => {
+    const s = await session(tlsConfig("localhost", { ssl: "require" }))
     expect(s.ssl).toBe(true)
     expect(s.version).toMatch(/^TLSv1\.[23]$/)
   })
 
-  test("cifra pero no verifica: acepta un certificado que no vale para ese host ni viene de una CA conocida", async () => {
-    const s = await sesion(configTls("127.0.0.1", { ssl: "require" }))
+  test("encrypts but does not verify: accepts a certificate that is not valid for that host and does not come from a known CA", async () => {
+    const s = await session(tlsConfig("127.0.0.1", { ssl: "require" }))
     expect(s.ssl).toBe(true)
   })
 })
 
 describe("MCP_PG_SSL=verify-full", () => {
-  test("con la CA correcta y el hostname del certificado, conecta cifrado", async () => {
-    const s = await sesion(
-      configTls("localhost", { ssl: "verify-full", sslCa: CA }),
+  test("with the right CA and the certificate's hostname, connects encrypted", async () => {
+    const s = await session(
+      tlsConfig("localhost", { ssl: "verify-full", sslCa: CA }),
     )
     expect(s.ssl).toBe(true)
   })
 
-  test("un bundle con varias CA sirve si una de ellas firmó al servidor", async () => {
-    const s = await sesion(
-      configTls("localhost", {
+  test("a bundle with several CAs works if one of them signed the server", async () => {
+    const s = await session(
+      tlsConfig("localhost", {
         ssl: "verify-full",
-        sslCa: `${OTRA_CA}\n${CA}`,
+        sslCa: `${OTHER_CA}\n${CA}`,
       }),
     )
     expect(s.ssl).toBe(true)
   })
 
-  test("con otra CA se niega a conectar", async () => {
-    const { error, mensaje } = await rechazo(
-      configTls("localhost", { ssl: "verify-full", sslCa: OTRA_CA }),
+  test("with another CA it refuses to connect", async () => {
+    const { error, message } = await refusal(
+      tlsConfig("localhost", { ssl: "verify-full", sslCa: OTHER_CA }),
     )
     expect(pgCode(error)).toBe("UNABLE_TO_VERIFY_LEAF_SIGNATURE")
-    expect(mensaje).toContain(
+    expect(message).toContain(
       "Database unavailable (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
     )
-    expect(mensaje).toContain("MCP_PG_SSL")
+    expect(message).toContain("MCP_PG_SSL")
   })
 
-  test("sin MCP_PG_SSL_CA_FILE valida contra las CA del sistema y rechaza una CA privada", async () => {
-    const { error } = await rechazo(
-      configTls("localhost", { ssl: "verify-full" }),
+  test("without MCP_PG_SSL_CA_FILE validates against the system CAs and rejects a private CA", async () => {
+    const { error } = await refusal(
+      tlsConfig("localhost", { ssl: "verify-full" }),
     )
     expect(pgCode(error)).toBe("UNABLE_TO_VERIFY_LEAF_SIGNATURE")
   })
 
-  test("con la CA correcta pero otro hostname se niega a conectar", async () => {
-    const { error, mensaje } = await rechazo(
-      configTls("127.0.0.1", { ssl: "verify-full", sslCa: CA }),
+  test("with the right CA but another hostname it refuses to connect", async () => {
+    const { error, message } = await refusal(
+      tlsConfig("127.0.0.1", { ssl: "verify-full", sslCa: CA }),
     )
     expect(pgCode(error)).toBe("ERR_TLS_CERT_ALTNAME_INVALID")
-    expect(mensaje).toContain(
+    expect(message).toContain(
       "Database unavailable (ERR_TLS_CERT_ALTNAME_INVALID)",
     )
   })
 })
 
 describe("MCP_PG_SSL=disable", () => {
-  test("contra un servidor que exige TLS falla con el error de Postgres, redactado", async () => {
-    const { error, mensaje } = await rechazo(
-      configTls("localhost", { ssl: "disable" }),
+  test("against a server that demands TLS fails with the Postgres error, redacted", async () => {
+    const { error, message } = await refusal(
+      tlsConfig("localhost", { ssl: "disable" }),
     )
-    // 28000 = invalid_authorization_specification: no hay entrada en pg_hba
-    // para una conexión sin cifrar.
+    // 28000 = invalid_authorization_specification: there is no pg_hba entry
+    // for an unencrypted connection.
     expect(pgCode(error)).toBe("28000")
-    expect(mensaje).toContain("Postgres error 28000: no pg_hba.conf entry")
-    expect(mensaje).toContain("no encryption")
+    expect(message).toContain("Postgres error 28000: no pg_hba.conf entry")
+    expect(message).toContain("no encryption")
   })
 })
 
-describe("MCP_PG_SSL y el sslmode de DATABASE_URL", () => {
-  test("MCP_PG_SSL=disable le gana a ?sslmode=require", async () => {
-    const { error } = await rechazo(
-      configTls("localhost", { ssl: "disable" }, "?sslmode=require"),
+describe("MCP_PG_SSL and the sslmode in DATABASE_URL", () => {
+  test("MCP_PG_SSL=disable wins over ?sslmode=require", async () => {
+    const { error } = await refusal(
+      tlsConfig("localhost", { ssl: "disable" }, "?sslmode=require"),
     )
     expect(pgCode(error)).toBe("28000")
   })
 
-  test("MCP_PG_SSL=require le gana a ?sslmode=disable", async () => {
-    const s = await sesion(
-      configTls("localhost", { ssl: "require" }, "?sslmode=disable"),
+  test("MCP_PG_SSL=require wins over ?sslmode=disable", async () => {
+    const s = await session(
+      tlsConfig("localhost", { ssl: "require" }, "?sslmode=disable"),
     )
     expect(s.ssl).toBe(true)
   })
 
-  test("MCP_PG_SSL=verify-full le gana a ?sslmode=require: el hostname equivocado no pasa", async () => {
-    const { error } = await rechazo(
-      configTls(
+  test("MCP_PG_SSL=verify-full wins over ?sslmode=require: the wrong hostname does not get through", async () => {
+    const { error } = await refusal(
+      tlsConfig(
         "127.0.0.1",
         { ssl: "verify-full", sslCa: CA },
         "?sslmode=require",
@@ -184,37 +184,37 @@ describe("MCP_PG_SSL y el sslmode de DATABASE_URL", () => {
     expect(pgCode(error)).toBe("ERR_TLS_CERT_ALTNAME_INVALID")
   })
 
-  test("sin MCP_PG_SSL decide la URL: ?sslmode=require sigue conectando cifrado", async () => {
-    const s = await sesion(configTls("localhost", {}, "?sslmode=require"))
+  test("without MCP_PG_SSL the URL decides: ?sslmode=require still connects encrypted", async () => {
+    const s = await session(tlsConfig("localhost", {}, "?sslmode=require"))
     expect(s.ssl).toBe(true)
   })
 
-  test("sin MCP_PG_SSL y sin sslmode no hay TLS, como hasta ahora", async () => {
-    const { error } = await rechazo(configTls("localhost"))
+  test("without MCP_PG_SSL and without sslmode there is no TLS, as before", async () => {
+    const { error } = await refusal(tlsConfig("localhost"))
     expect(pgCode(error)).toBe("28000")
   })
 })
 
-// El README describe qué hace postgres.js con una URL sin MCP_PG_SSL. Estos
-// tests fijan esa descripción: si una versión nueva del driver cambia, fallan.
-describe("sin MCP_PG_SSL: lo que el driver hace con la URL", () => {
-  test("?sslmode=verify-full verifica contra las CA públicas: rechaza una CA privada", async () => {
-    const { error } = await rechazo(
-      configTls("localhost", {}, "?sslmode=verify-full"),
+// The README describes what postgres.js does with a URL without MCP_PG_SSL.
+// These tests pin that description: if a new driver version changes, they fail.
+describe("without MCP_PG_SSL: what the driver does with the URL", () => {
+  test("?sslmode=verify-full verifies against the public CAs: rejects a private CA", async () => {
+    const { error } = await refusal(
+      tlsConfig("localhost", {}, "?sslmode=verify-full"),
     )
     expect(pgCode(error)).toBe("UNABLE_TO_VERIFY_LEAF_SIGNATURE")
   })
 
-  test("?sslmode=verify-ca también verifica el hostname: no hay modo sólo-cadena", async () => {
-    const { error } = await rechazo(
-      configTls("localhost", {}, "?sslmode=verify-ca"),
+  test("?sslmode=verify-ca verifies the hostname too: there is no chain-only mode", async () => {
+    const { error } = await refusal(
+      tlsConfig("localhost", {}, "?sslmode=verify-ca"),
     )
     expect(pgCode(error)).toBe("UNABLE_TO_VERIFY_LEAF_SIGNATURE")
   })
 
-  test("?sslrootcert=<ruta> no se lee: la CA correcta ahí no alcanza", async () => {
-    const { error } = await rechazo(
-      configTls(
+  test("?sslrootcert=<path> is not read: the right CA there is not enough", async () => {
+    const { error } = await refusal(
+      tlsConfig(
         "localhost",
         {},
         `?sslmode=verify-full&sslrootcert=${process.cwd()}/tests/tls/out/ca.crt`,
@@ -223,19 +223,19 @@ describe("sin MCP_PG_SSL: lo que el driver hace con la URL", () => {
     expect(pgCode(error)).toBe("UNABLE_TO_VERIFY_LEAF_SIGNATURE")
   })
 
-  test("un parámetro que el driver no conoce (channel_binding) viaja al servidor, que lo rechaza", async () => {
-    const { error, mensaje } = await rechazo(
-      configTls("localhost", {}, "?sslmode=require&channel_binding=require"),
+  test("a parameter the driver does not know (channel_binding) travels to the server, which rejects it", async () => {
+    const { error, message } = await refusal(
+      tlsConfig("localhost", {}, "?sslmode=require&channel_binding=require"),
     )
     // 42704 = undefined_object
     expect(pgCode(error)).toBe("42704")
-    expect(mensaje).toContain(
+    expect(message).toContain(
       'unrecognized configuration parameter "channel_binding"',
     )
   })
 
-  test("?sslmode=prefer contra un servidor sin TLS conecta sin cifrar", async () => {
-    const s = await sesion(
+  test("?sslmode=prefer against a server without TLS connects unencrypted", async () => {
+    const s = await session(
       testConfig({ databaseUrl: `${TEST_URL}?sslmode=prefer` }),
     )
     expect(s.ssl).toBe(false)

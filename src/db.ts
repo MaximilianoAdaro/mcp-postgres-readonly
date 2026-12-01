@@ -1,10 +1,10 @@
 import postgres from "postgres"
 import type { Config } from "./config"
 
-// Todo lo que el server le manda a Postgres pasa por `readOnly`: una conexión
-// reservada, `BEGIN TRANSACTION READ ONLY`, el timeout con alcance de
-// transacción y, pase lo que pase, `ROLLBACK`. Esa transacción es la garantía
-// de sólo lectura; el filtro de `guard.ts` sólo ahorra el viaje.
+// Everything the server sends to Postgres goes through `readOnly`: a reserved
+// connection, `BEGIN TRANSACTION READ ONLY`, the transaction-scoped timeout
+// and, whatever happens, `ROLLBACK`. That transaction is the read-only
+// guarantee; the filter in `guard.ts` only saves the round trip.
 
 export type Tx = postgres.ReservedSql
 export type Row = Record<string, unknown>
@@ -22,19 +22,19 @@ export type Capped = {
   truncated_by: "rows" | "bytes" | null
 }
 
-export function quoteIdent(nombre: string): string {
-  return `"${nombre.replaceAll('"', '""')}"`
+export function quoteIdent(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`
 }
 
-// `MCP_PG_SSL` traducido a la opción `ssl` de postgres.js (3.4):
-// - "require" cifra y no verifica nada (el driver pone
+// `MCP_PG_SSL` translated to the `ssl` option of postgres.js (3.4):
+// - "require" encrypts and verifies nothing (the driver sets
 //   `rejectUnauthorized: false`).
-// - un objeto va tal cual a `tls.connect`, con el host de la URL como
-//   `servername`: cadena y hostname verificados, contra `ca` o, sin `ca`,
-//   contra las CA del runtime.
-// Sin `MCP_PG_SSL` la clave `ssl` no se pasa: el driver mira `'ssl' in
-// options`, y un `ssl: undefined` le ganaría al `sslmode` de la URL y dejaría
-// la conexión sin cifrar.
+// - an object goes as is to `tls.connect`, with the URL's host as
+//   `servername`: chain and hostname verified, against `ca` or, without `ca`,
+//   against the runtime's CAs.
+// Without `MCP_PG_SSL` the `ssl` key is not passed: the driver checks `'ssl' in
+// options`, and an `ssl: undefined` would win over the URL's `sslmode` and
+// leave the connection unencrypted.
 function sslOptions(config: Config): Pick<postgres.Options<never>, "ssl"> {
   switch (config.ssl) {
     case undefined:
@@ -58,13 +58,13 @@ export function createDb(config: Config): Db {
     max: config.poolMax,
     idle_timeout: 30,
     connect_timeout: config.connectTimeoutS,
-    // Lo que un DBA ve en `pg_stat_activity`.
+    // What a DBA sees in `pg_stat_activity`.
     connection: { application_name: "mcp-postgres-readonly" },
     ...sslOptions(config),
-    // Sin sentencias preparadas con nombre: cada query del agente es distinta
-    // y quedarían acumuladas en el servidor. Sigue siendo protocolo extendido.
+    // No named prepared statements: every agent query is different and they
+    // would pile up on the server. It is still the extended protocol.
     prepare: false,
-    // Los NOTICE del servidor irían a stdout, que es el canal del protocolo.
+    // Server NOTICEs would go to stdout, which is the protocol's channel.
     onnotice: () => {},
   })
   const searchPath = config.schemas.map(quoteIdent).join(", ")
@@ -76,17 +76,18 @@ export function createDb(config: Config): Db {
       try {
         await tx.unsafe("BEGIN TRANSACTION READ ONLY")
         try {
-          // `true` = alcance de transacción (SET LOCAL): el ROLLBACK lo
-          // deshace y la conexión vuelve al pool como estaba. El search_path
-          // hace que un nombre sin esquema resuelva dentro de la allowlist.
+          // `true` = transaction scope (SET LOCAL): the ROLLBACK undoes it
+          // and the connection goes back to the pool as it was. The
+          // search_path makes an unqualified name resolve inside the allowlist.
           await tx`
             select set_config('statement_timeout', ${timeout}, true),
                    set_config('search_path', ${searchPath}, true)
           `
           return await fn(tx)
         } finally {
-          // Si la conexión se cayó, el ROLLBACK también falla: que no tape el
-          // error original (el servidor ya descartó la transacción).
+          // If the connection dropped, the ROLLBACK fails too: it must not
+          // mask the original error (the server already discarded the
+          // transaction).
           await tx.unsafe("ROLLBACK").catch(() => {})
         }
       } finally {
@@ -97,33 +98,34 @@ export function createDb(config: Config): Db {
   }
 }
 
-// bigint, bytea y fechas no tienen forma JSON propia: se fijan acá para que el
-// agente reciba siempre lo mismo y el tope de bytes mida lo que se envía.
-function toJson(valor: unknown): unknown {
-  if (typeof valor === "bigint") return valor.toString()
-  if (valor instanceof Date) {
-    return Number.isNaN(valor.getTime()) ? null : valor.toISOString()
+// bigint, bytea and dates have no JSON form of their own: they are pinned here
+// so the agent always gets the same thing and the byte cap measures what is
+// sent.
+function toJson(value: unknown): unknown {
+  if (typeof value === "bigint") return value.toString()
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString()
   }
-  if (valor instanceof Uint8Array) {
-    return `\\x${Buffer.from(valor).toString("hex")}`
+  if (value instanceof Uint8Array) {
+    return `\\x${Buffer.from(value).toString("hex")}`
   }
-  if (Array.isArray(valor)) return valor.map(toJson)
-  if (valor !== null && typeof valor === "object") {
+  if (Array.isArray(value)) return value.map(toJson)
+  if (value !== null && typeof value === "object") {
     return Object.fromEntries(
-      Object.entries(valor).map(([clave, v]) => [clave, toJson(v)]),
+      Object.entries(value).map(([key, v]) => [key, toJson(v)]),
     )
   }
-  return valor
+  return value
 }
 
 /**
- * Corre `text` por el protocolo extendido (Parse/Bind/Execute) y lee con un
- * cursor hasta llegar a `maxRows` filas o `maxBytes` bytes de JSON.
+ * Runs `text` through the extended protocol (Parse/Bind/Execute) and reads
+ * with a cursor until it reaches `maxRows` rows or `maxBytes` bytes of JSON.
  *
- * El protocolo extendido es parte del modelo de seguridad: Postgres rechaza
- * ahí más de una sentencia por mensaje, así que un `COMMIT; DELETE ...` no
- * puede salirse de la transacción read-only aunque el filtro de texto fallara.
- * El cursor evita traer a memoria un resultado que igual se va a recortar.
+ * The extended protocol is part of the safety model: there Postgres rejects
+ * more than one statement per message, so a `COMMIT; DELETE ...` cannot escape
+ * the read-only transaction even if the text filter failed. The cursor avoids
+ * loading into memory a result that will be trimmed anyway.
  */
 export async function runCapped(
   tx: Tx,
@@ -136,22 +138,22 @@ export async function runCapped(
   let bytes = 0
   let truncatedBy: Capped["truncated_by"] = null
 
-  const lote = Math.min(maxRows + 1, 100)
-  lectura: for await (const filas of tx.unsafe<Row[]>(text).cursor(lote)) {
-    for (const cruda of filas) {
-      if (rows.length === 0) columns = Object.keys(cruda)
+  const batchSize = Math.min(maxRows + 1, 100)
+  reading: for await (const batch of tx.unsafe<Row[]>(text).cursor(batchSize)) {
+    for (const raw of batch) {
+      if (rows.length === 0) columns = Object.keys(raw)
       if (rows.length === maxRows) {
         truncatedBy = "rows"
-        break lectura
+        break reading
       }
-      const fila = toJson(cruda) as Row
-      const peso = Buffer.byteLength(JSON.stringify(fila))
-      if (bytes + peso > maxBytes) {
+      const row = toJson(raw) as Row
+      const size = Buffer.byteLength(JSON.stringify(row))
+      if (bytes + size > maxBytes) {
         truncatedBy = "bytes"
-        break lectura
+        break reading
       }
-      bytes += peso
-      rows.push(fila)
+      bytes += size
+      rows.push(row)
     }
   }
 
@@ -165,14 +167,14 @@ export async function runCapped(
 }
 
 /**
- * Una sentencia por el protocolo extendido, sin cursor: para EXPLAIN.
+ * One statement through the extended protocol, without a cursor: for EXPLAIN.
  *
- * El cursor de postgres.js descarta las filas de una sentencia cuyo tag de
- * finalización no trae conteo, y el de EXPLAIN no lo trae. `unsafe()` a secas
- * usaría el protocolo simple, que sí acepta varias sentencias; como fragmento
- * de una query etiquetada va por Parse/Bind/Execute.
+ * The postgres.js cursor discards the rows of a statement whose completion tag
+ * carries no count, and EXPLAIN's does not. A bare `unsafe()` would use the
+ * simple protocol, which does accept several statements; as a fragment of a
+ * tagged query it goes through Parse/Bind/Execute.
  */
 export async function runExtended(tx: Tx, text: string): Promise<Row[]> {
-  const filas = await tx<Row[]>`${tx.unsafe(text)}`
-  return [...filas]
+  const rows = await tx<Row[]>`${tx.unsafe(text)}`
+  return [...rows]
 }

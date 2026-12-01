@@ -1,4 +1,4 @@
 [test]
-# Corre antes que cualquier archivo de test: resuelve a qué Postgres apunta la
-# suite y se niega a correr contra una base que no sea local.
+# Runs before any test file: resolves which Postgres the suite points at and
+# refuses to run against a database that is not local.
 preload = ["./tests/preload.ts"]
