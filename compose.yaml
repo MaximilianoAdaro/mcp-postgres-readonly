@@ -1,0 +1,22 @@
+# `db-test`: la base descartable de la suite (`bun run db:test:up`).
+#
+# Mismo usuario, base y puerto que el servicio de CI, así la suite corre igual
+# en los dos lados sin variables. El datadir vive en tmpfs: los tests recrean
+# sus esquemas y nada tiene que sobrevivir a un `down`. Desde la imagen 18 lo
+# que se monta es `/var/lib/postgresql` (no `.../data`).
+services:
+  db-test:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: test
+    ports:
+      - "127.0.0.1:${TEST_PG_PORT:-54329}:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

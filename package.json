@@ -1,0 +1,33 @@
+{
+  "name": "mcp-postgres-readonly",
+  "version": "0.1.0",
+  "description": "Read-only MCP server over any Postgres database: five tools, typed inputs, tested safety model.",
+  "author": "Maxi Adaro",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.0",
+  "scripts": {
+    "start": "bun src/index.ts",
+    "typecheck": "node_modules/typescript/bin/tsc --noEmit",
+    "lint": "biome check",
+    "lint:fix": "biome check --write",
+    "test": "bun test tests/",
+    "verify": "bun run typecheck && bun run lint && bun run test",
+    "db:test:up": "docker compose up -d --wait db-test",
+    "db:test:down": "docker compose rm -sf db-test"
+  },
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "postgres": "^3.4.9",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.15",
+    "@types/bun": "^1.4.2",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,4 @@
+[test]
+# Corre antes que cualquier archivo de test: resuelve a qué Postgres apunta la
+# suite y se niega a correr contra una base que no sea local.
+preload = ["./tests/preload.ts"]
