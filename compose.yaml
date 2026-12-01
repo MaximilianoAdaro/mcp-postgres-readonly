@@ -20,3 +20,27 @@ services:
       interval: 1s
       timeout: 3s
       retries: 30
+
+  # `db-test-tls`: un Postgres que sólo acepta TLS, para tests/tls.test.ts.
+  # El entrypoint genera la CA y el certificado en cada arranque y deja los
+  # certificados públicos en tests/tls/out (ver tests/tls/entrypoint.sh).
+  db-test-tls:
+    image: postgres:18
+    entrypoint: ["/entrypoint-tls.sh"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: test
+    ports:
+      - "127.0.0.1:${TEST_PG_TLS_PORT:-54330}:5432"
+    volumes:
+      - ./tests/tls/entrypoint.sh:/entrypoint-tls.sh:ro
+      - ./tests/tls/out:/out
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      # Por TCP: durante el init el servidor temporal escucha sólo en el socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

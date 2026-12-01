@@ -1,8 +1,8 @@
 name: CI
 
 # `verify` es el check requerido de `main`: typecheck, lint y la suite completa
-# (incluido el e2e por stdio) contra un Postgres 18 de servicio. No lo
-# renombres. Cada step lleva su `timeout-minutes`: un `bun test` colgado no
+# (incluido el e2e por stdio) contra un Postgres 18 de servicio y otro que sólo
+# acepta TLS. No lo renombres. Cada step lleva su `timeout-minutes`: un `bun test` colgado no
 # tiene que consumir horas de runner.
 on:
   pull_request:
@@ -46,6 +46,14 @@ jobs:
       - run: bun run typecheck
         timeout-minutes: 3
       - run: bun run lint
+        timeout-minutes: 2
+      # El Postgres con TLS no puede ser un `services:`: esos contenedores
+      # arrancan antes del checkout, con el entrypoint de la imagen y sin
+      # montar archivos del repo, y este necesita tests/tls/entrypoint.sh
+      # (genera la CA y el certificado) y dejar la CA en tests/tls/out. Se
+      # levanta desde un step con el mismo `db-test-tls` de compose.yaml que se
+      # usa en local; `--wait` espera su healthcheck.
+      - run: docker compose up -d --wait db-test-tls
         timeout-minutes: 2
       - run: bun run test
         timeout-minutes: 5

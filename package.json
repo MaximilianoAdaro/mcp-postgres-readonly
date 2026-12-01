@@ -14,8 +14,8 @@
     "lint:fix": "biome check --write",
     "test": "bun test tests/",
     "verify": "bun run typecheck && bun run lint && bun run test",
-    "db:test:up": "docker compose up -d --wait db-test",
-    "db:test:down": "docker compose rm -sf db-test"
+    "db:test:up": "docker compose up -d --wait db-test db-test-tls",
+    "db:test:down": "docker compose rm -sf db-test db-test-tls"
   },
   "engines": {
     "bun": ">=1.4.0"
