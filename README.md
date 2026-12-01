@@ -104,6 +104,9 @@ scratch database. It drops and recreates the `shop` schema:
 psql "$DATABASE_URL" -f demo/seed.sql
 ```
 
+The demo tables live in the `shop` schema, so set `MCP_PG_SCHEMAS=shop` in the configuration
+below when you try it; with the default `public`, `list_tables` comes back empty.
+
 ### Claude Desktop
 
 Add the server to `claude_desktop_config.json` (Settings, Developer, Edit Config) and restart
