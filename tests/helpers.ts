@@ -14,6 +14,10 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     schemas: ["shop"],
     statementTimeoutMs: 5000,
     maxBytes: 262_144,
+    ssl: undefined,
+    sslCa: undefined,
+    poolMax: 4,
+    connectTimeoutS: 10,
     ...overrides,
   }
 }

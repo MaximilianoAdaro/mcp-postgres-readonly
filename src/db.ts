@@ -26,11 +26,41 @@ export function quoteIdent(nombre: string): string {
   return `"${nombre.replaceAll('"', '""')}"`
 }
 
+// `MCP_PG_SSL` traducido a la opción `ssl` de postgres.js (3.4):
+// - "require" cifra y no verifica nada (el driver pone
+//   `rejectUnauthorized: false`).
+// - un objeto va tal cual a `tls.connect`, con el host de la URL como
+//   `servername`: cadena y hostname verificados, contra `ca` o, sin `ca`,
+//   contra las CA del runtime.
+// Sin `MCP_PG_SSL` la clave `ssl` no se pasa: el driver mira `'ssl' in
+// options`, y un `ssl: undefined` le ganaría al `sslmode` de la URL y dejaría
+// la conexión sin cifrar.
+function sslOptions(config: Config): Pick<postgres.Options<never>, "ssl"> {
+  switch (config.ssl) {
+    case undefined:
+      return {}
+    case "disable":
+      return { ssl: false }
+    case "require":
+      return { ssl: "require" }
+    case "verify-full":
+      return {
+        ssl: {
+          rejectUnauthorized: true,
+          ...(config.sslCa === undefined ? {} : { ca: config.sslCa }),
+        },
+      }
+  }
+}
+
 export function createDb(config: Config): Db {
   const sql = postgres(config.databaseUrl, {
-    max: 4,
+    max: config.poolMax,
     idle_timeout: 30,
-    connect_timeout: 10,
+    connect_timeout: config.connectTimeoutS,
+    // Lo que un DBA ve en `pg_stat_activity`.
+    connection: { application_name: "mcp-postgres-readonly" },
+    ...sslOptions(config),
     // Sin sentencias preparadas con nombre: cada query del agente es distinta
     // y quedarían acumuladas en el servidor. Sigue siendo protocolo extendido.
     prepare: false,

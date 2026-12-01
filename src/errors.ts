@@ -54,7 +54,7 @@ export function safeMessage(error: unknown, config: Config): string {
   // host y puerto: sólo sale el código.
   const codigo = error instanceof Error ? campo(error, "code") : undefined
   return redact(
-    `Database unavailable${codigo ? ` (${codigo})` : ""}. Check DATABASE_URL and that the server is reachable.`,
+    `Database unavailable${codigo ? ` (${codigo})` : ""}. Check DATABASE_URL, the MCP_PG_SSL settings and that the server is reachable.`,
     config,
   )
 }
