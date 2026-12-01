@@ -297,6 +297,32 @@ the two public certificates the tests need are written to `tests/tls/out/`, whic
 CI runs the same `verify` on every pull request, against both servers
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
+## When to use something else
+
+This server does one thing: read one Postgres database over stdio. It has no support for other
+database engines, several databases in one process, SSH tunnels, client certificates or an HTTP
+transport, and adding them is not the goal.
+
+If you need those, use a general-purpose server. [DBHub](https://dbhub.ai/)
+([bytebase/dbhub](https://github.com/bytebase/dbhub), MIT) connects to PostgreSQL, MySQL, MariaDB,
+SQL Server, Oracle, ClickHouse and SQLite, takes several databases from one TOML file, runs over
+stdio or HTTP, and has SSH tunnelling (keys, agent, `ProxyJump`), `sslmode` from `disable` to
+`verify-full` with `sslrootcert` and client certificates, row limits and query timeouts. Its
+read-only mode is a per-tool setting (`readonly = true` on `execute_sql`); for PostgreSQL its docs
+describe a SQL parser check backed by a `BEGIN READ ONLY` transaction, and call the mode a
+guardrail, not a permission boundary. That is the same position as this README: the database role
+is the boundary.
+
+What this project is for instead:
+
+- **A server small enough to audit.** About a thousand lines of TypeScript in [`src/`](src), three
+  runtime dependencies, read-only with no switch to turn that off.
+- **Safety claims you can check.** Every layer of the [safety model](#safety-model) and every
+  connection option above has a test that runs against a real Postgres.
+- **A base for domain tools.** When raw SQL is too open for your agents, fork it and replace the
+  five generic tools with ones shaped around your data, on the same read-only transaction, caps
+  and tests.
+
 ## What a paid engagement adds
 
 This repository is the Basic package: a read-only MCP server with up to five tools over one

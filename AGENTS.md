@@ -31,8 +31,11 @@ claim there has a test in `tests/safety.test.ts`.
   The suite drops and recreates the `shop` and `shop_internal` schemas, so `tests/preload.ts`
   refuses a non-local `DATABASE_URL_TEST`. A change to a safety rule starts with its test in
   `tests/safety.test.ts`.
-- **CI:** `.github/workflows/ci.yml` has one job, `verify`, with a Postgres 18 service. It is the
-  required check: keep its name.
+- **TLS tests** (`tests/tls.test.ts`) need `db-test-tls` of `compose.yaml`, a TLS-only Postgres
+  that generates its CA and certificate at startup (`tests/tls/entrypoint.sh`) and writes the
+  public certificates to `tests/tls/out/` (ignored by git). `db:test:up` starts both servers.
+- **CI:** `.github/workflows/ci.yml` has one job, `verify`, with a Postgres 18 service and a step
+  that starts `db-test-tls` with `docker compose`. It is the required check: keep its name.
 
 ## Language
 
