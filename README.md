@@ -92,7 +92,7 @@ allowlist; and two result columns with the same name collapse into one, so alias
 Requires [Bun](https://bun.sh) 1.4 or later and a Postgres database (tested on Postgres 18).
 
 ```bash
-git clone <this repository> mcp-postgres-readonly
+git clone https://github.com/MaximilianoAdaro/mcp-postgres-readonly.git
 cd mcp-postgres-readonly
 bun install
 ```
