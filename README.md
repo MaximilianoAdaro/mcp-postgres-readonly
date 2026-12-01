@@ -34,7 +34,7 @@ as `\x` hex. A failure comes back as a tool error the agent can read and act on,
 error code:
 
 ```
-Postgres error 25006: cannot execute DELETE in a read-only transaction
+Postgres error 25006: cannot execute nextval() in a read-only transaction
 ```
 
 ## Safety model
