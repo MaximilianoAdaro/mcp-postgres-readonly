@@ -3,8 +3,8 @@ import { type Config, configErrorMessage, readConfigFromEnv } from "./config"
 import { createDb } from "./db"
 import { createServer } from "./server"
 
-// Punto de entrada: MCP por stdio. stdout es del protocolo; todo lo que el
-// server tenga para decir va a stderr, y nunca incluye la cadena de conexión.
+// Entry point: MCP over stdio. stdout belongs to the protocol; anything the
+// server has to say goes to stderr, and never includes the connection string.
 
 function loadConfig(): Config {
   try {
@@ -28,8 +28,8 @@ async function shutdown(): Promise<void> {
   process.exit(0)
 }
 
-// El cliente cierra stdin cuando termina: sin esto, el pool de conexiones
-// mantendría vivo el proceso hasta su idle timeout.
+// The client closes stdin when it is done: without this, the connection pool
+// would keep the process alive until its idle timeout.
 process.stdin.on("end", shutdown)
 process.on("SIGINT", shutdown)
 process.on("SIGTERM", shutdown)

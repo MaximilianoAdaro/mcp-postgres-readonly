@@ -149,9 +149,131 @@ Then ask something like "which customers have more than one paid order?" and wat
 | `MCP_PG_SCHEMAS` | `public` | Comma-separated schema allowlist. The first one is the default for `describe_table` and `sample_rows`. |
 | `MCP_PG_STATEMENT_TIMEOUT_MS` | `5000` | Per-statement timeout, in milliseconds. |
 | `MCP_PG_MAX_BYTES` | `262144` | Maximum size of the rows one call returns, in bytes of JSON. |
+| `MCP_PG_SSL` | unset | TLS mode: `disable`, `require` or `verify-full`. Unset, the `sslmode` in `DATABASE_URL` decides. See [Connection options](#connection-options). |
+| `MCP_PG_SSL_CA_FILE` | unset | Path to a PEM bundle of the CA(s) to trust with `MCP_PG_SSL=verify-full`. |
+| `MCP_PG_POOL_MAX` | `4` | Maximum number of connections the server opens (1 to 100). |
+| `MCP_PG_CONNECT_TIMEOUT_S` | `10` | Seconds to wait for a connection before giving up (1 to 300). |
 
 All of them are read and validated in one place, [`src/config.ts`](src/config.ts); the server
 refuses to start on an invalid value and names the variable without printing it.
+
+## Connection options
+
+Each behaviour in this section has a test against a real server: TLS in
+[`tests/tls.test.ts`](tests/tls.test.ts), which runs against a Postgres that only accepts TLS and
+whose certificate is signed by a private CA, and the rest in
+[`tests/connection.test.ts`](tests/connection.test.ts).
+
+### TLS: `MCP_PG_SSL`
+
+| Value | Encrypts | Verifies the server | Use it for |
+| --- | --- | --- | --- |
+| `disable` | no | no | A database on the same machine or on a network you fully trust. |
+| `require` | yes | no | Encryption when you cannot get the CA. It accepts any certificate, so it does not stop someone who can intercept the connection. |
+| `verify-full` | yes | certificate chain and hostname | Anything that crosses a network you do not control. |
+
+`verify-full` trusts the public CAs bundled with Bun (the Mozilla list). For a server whose
+certificate comes from a private CA, point `MCP_PG_SSL_CA_FILE` at a PEM file with that CA; it can
+hold several certificates. With `MCP_PG_SSL_CA_FILE` set, only the CAs in that file are trusted.
+The hostname in `DATABASE_URL` has to be one the certificate was issued for, so connect by name:
+an IP address only works if the certificate lists it.
+
+`MCP_PG_SSL_CA_FILE` is read at startup. If the file is missing or unreadable the server exits
+with a message that names the variable. Setting it without `MCP_PG_SSL=verify-full` is also a
+startup error, because the CA would not be used.
+
+**The default is unset, on purpose.** Then the `sslmode` in `DATABASE_URL` decides, as it did
+before this variable existed, and a URL without `sslmode` connects without TLS. A plain
+`postgres://localhost` setup keeps working unchanged. A stricter default would break every local
+database, and guessing the mode from the hostname would be a rule you could not see. For a
+database that is not on your machine, set `MCP_PG_SSL=verify-full`.
+
+**When `MCP_PG_SSL` is set, it wins over `sslmode` in the URL**, in both directions:
+`MCP_PG_SSL=disable` with `?sslmode=require` connects without TLS, and `MCP_PG_SSL=verify-full`
+with `?sslmode=require` verifies.
+
+If you rely on the URL alone, this is what the driver ([postgres.js](https://github.com/porsager/postgres)
+3.4) does with it, which is not what `psql` does:
+
+- `sslmode=require` encrypts and does not verify, like `MCP_PG_SSL=require`.
+- `sslmode=prefer` and `sslmode=allow` encrypt without verifying, and `prefer` falls back to an
+  unencrypted connection when the server does not offer TLS.
+- `sslmode=verify-full` and `sslmode=verify-ca` both verify chain and hostname against the public
+  CAs. There is no chain-only mode.
+- `sslrootcert=/path` is not read. The CA only comes from `MCP_PG_SSL_CA_FILE`.
+- Any parameter the driver does not know, such as `sslrootcert` or `channel_binding`, is sent to
+  the server as a startup parameter. A stock Postgres refuses the connection with
+  `unrecognized configuration parameter`. Remove such parameters from the URL.
+
+### Pool, timeout and application name
+
+- `MCP_PG_POOL_MAX` (default `4`) caps the connections the server opens. Each tool call holds one
+  for the length of its transaction; further calls wait for a free one. Connections are opened on
+  demand and closed after 30 seconds idle. Keep it below what your role or pooler allows.
+- `MCP_PG_CONNECT_TIMEOUT_S` (default `10`) is how long a connection attempt may take. Raise it
+  for a serverless database that has to wake up.
+- Every session sets `application_name` to `mcp-postgres-readonly`, so a DBA can find it:
+  `SELECT pid, state, query FROM pg_stat_activity WHERE application_name = 'mcp-postgres-readonly'`.
+  An `application_name` parameter in `DATABASE_URL` replaces it.
+
+The server connects on the first tool call, not at startup. A wrong TLS mode or CA shows up there,
+as an error such as `Database unavailable (UNABLE_TO_VERIFY_LEAF_SIGNATURE)` or
+`Postgres error 28000: no pg_hba.conf entry ... no encryption`, never with the connection string.
+
+### Recipes for managed Postgres
+
+Mode and CA source come from each provider's documentation, read in November 2026. None of these
+was run against a live account of the provider; the same settings are tested here against a local
+TLS server with a private CA.
+
+**Neon** ([docs](https://neon.com/docs/connect/connect-securely)). Neon rejects connections
+without TLS and recommends `verify-full`. Its certificates chain to Let's Encrypt's ISRG Root X1,
+which Bun already trusts, so no CA file is needed.
+
+```bash
+DATABASE_URL=postgresql://user:password@ep-example-123456.us-east-2.aws.neon.tech/dbname
+MCP_PG_SSL=verify-full
+```
+
+The connection string Neon shows ends in `?sslmode=require&channel_binding=require`. The driver
+does not implement channel binding and forwards `channel_binding` as a startup parameter (see
+above). Not confirmed: whether Neon's proxy accepts it. If the connection fails with
+`unrecognized configuration parameter "channel_binding"`, remove it from the URL.
+
+**Supabase** ([docs](https://supabase.com/docs/guides/platform/ssl-enforcement)). Supabase
+accepts connections without TLS unless you turn on SSL enforcement, so set the mode yourself. Its
+certificates come from Supabase's own CA: download it from the dashboard (Database Settings, SSL
+Configuration; the docs' example file is `prod-ca-2021.crt`).
+
+```bash
+DATABASE_URL=postgresql://postgres:password@db.abcdefghijklmnop.supabase.co:5432/postgres
+MCP_PG_SSL=verify-full
+MCP_PG_SSL_CA_FILE=/absolute/path/to/prod-ca-2021.crt
+```
+
+The direct host is IPv6 unless the project has the IPv4 add-on; on an IPv4-only network use the
+pooler string from the Connect dialog. Not confirmed: that the pooler presents a certificate from
+the same CA, and this server running through the transaction-mode pooler (port 6543). It already
+avoids named prepared statements, which that mode does not support.
+
+**Amazon RDS** ([docs](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html)).
+RDS signs with its own CAs. Download the
+[global bundle](https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem) (or your
+Region's) and connect to the instance endpoint, which is the name in the certificate.
+
+```bash
+DATABASE_URL=postgresql://user:password@mydb.abc123xyz.us-east-1.rds.amazonaws.com:5432/dbname
+MCP_PG_SSL=verify-full
+MCP_PG_SSL_CA_FILE=/absolute/path/to/global-bundle.pem
+```
+
+`rds.force_ssl` is on by default from PostgreSQL 15, so there a connection without TLS is
+refused. RDS Proxy uses certificates from AWS Certificate Manager, not the RDS bundle (per the
+docs; not tested here).
+
+**Self-hosted with a private CA.** `MCP_PG_SSL=verify-full`, `MCP_PG_SSL_CA_FILE` pointing at the
+CA that signed the server certificate, and a hostname in the URL that is in the certificate's
+subject alternative names. This is the case the test suite runs.
 
 ## Tests
 
@@ -160,7 +282,7 @@ server as a child process and calls every tool over stdio with the SDK's client,
 Claude Desktop does.
 
 ```bash
-bun run db:test:up    # Postgres 18 in Docker, on 127.0.0.1:54329
+bun run db:test:up    # two Postgres 18 in Docker: 127.0.0.1:54329, and a TLS-only one on :54330
 bun run verify        # typecheck + lint + tests
 bun run db:test:down
 ```
@@ -168,8 +290,38 @@ bun run db:test:down
 To use another database, set `DATABASE_URL_TEST`. The suite drops and recreates the `shop` and
 `shop_internal` schemas, so it refuses any host that is not local.
 
-CI runs the same `verify` on every pull request, against a Postgres service container
+The TLS-only server creates its CA and server certificate each time it starts
+([`tests/tls/entrypoint.sh`](tests/tls/entrypoint.sh)). The private keys never leave the container;
+the two public certificates the tests need are written to `tests/tls/out/`, which git ignores.
+
+CI runs the same `verify` on every pull request, against both servers
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
+## When to use something else
+
+This server does one thing: read one Postgres database over stdio. It has no support for other
+database engines, several databases in one process, SSH tunnels, client certificates or an HTTP
+transport, and adding them is not the goal.
+
+If you need those, use a general-purpose server. [DBHub](https://dbhub.ai/)
+([bytebase/dbhub](https://github.com/bytebase/dbhub), MIT) connects to PostgreSQL, MySQL, MariaDB,
+SQL Server, Oracle, ClickHouse and SQLite, takes several databases from one TOML file, runs over
+stdio or HTTP, and has SSH tunnelling (keys, agent, `ProxyJump`), `sslmode` from `disable` to
+`verify-full` with `sslrootcert` and client certificates, row limits and query timeouts. Its
+read-only mode is a per-tool setting (`readonly = true` on `execute_sql`); for PostgreSQL its docs
+describe a SQL parser check backed by a `BEGIN READ ONLY` transaction, and call the mode a
+guardrail, not a permission boundary. That is the same position as this README: the database role
+is the boundary.
+
+What this project is for instead:
+
+- **A server small enough to audit.** About a thousand lines of TypeScript in [`src/`](src), three
+  runtime dependencies, read-only with no switch to turn that off.
+- **Safety claims you can check.** Every layer of the [safety model](#safety-model) and every
+  connection option above has a test that runs against a real Postgres.
+- **A base for domain tools.** When raw SQL is too open for your agents, fork it and replace the
+  five generic tools with ones shaped around your data, on the same read-only transaction, caps
+  and tests.
 
 ## What a paid engagement adds
 

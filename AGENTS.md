@@ -31,11 +31,14 @@ claim there has a test in `tests/safety.test.ts`.
   The suite drops and recreates the `shop` and `shop_internal` schemas, so `tests/preload.ts`
   refuses a non-local `DATABASE_URL_TEST`. A change to a safety rule starts with its test in
   `tests/safety.test.ts`.
-- **CI:** `.github/workflows/ci.yml` has one job, `verify`, with a Postgres 18 service. It is the
-  required check: keep its name.
+- **TLS tests** (`tests/tls.test.ts`) need `db-test-tls` of `compose.yaml`, a TLS-only Postgres
+  that generates its CA and certificate at startup (`tests/tls/entrypoint.sh`) and writes the
+  public certificates to `tests/tls/out/` (ignored by git). `db:test:up` starts both servers.
+- **CI:** `.github/workflows/ci.yml` has one job, `verify`, with a Postgres 18 service and a step
+  that starts `db-test-tls` with `docker compose`. It is the required check: keep its name.
 
 ## Language
 
-README, tool names, tool descriptions and messages returned to the agent are in English. Code
-comments, test titles and commits are in Rioplatense Spanish. Commits: `tipo: <asunto en español>`
-(`feat`, `fix`, `docs`, `test`, `chore`), with the why in the body.
+Everything is in English: the README, code, comments, test titles, commits, and PR titles and
+bodies. Commits: `type: subject` (`feat`, `fix`, `docs`, `test`, `refactor`, `chore`), with the why
+in the body.

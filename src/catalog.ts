@@ -2,11 +2,11 @@ import type { Config } from "./config"
 import type { Tx } from "./db"
 import { ToolError } from "./errors"
 
-// Lecturas del catálogo de Postgres (pg_catalog) para list_tables y
-// describe_table, y la validación de nombres que usa sample_rows. Los nombres
-// que manda el agente viajan siempre como parámetros, nunca dentro del SQL.
+// Reads of the Postgres catalog (pg_catalog) for list_tables and
+// describe_table, and the name validation sample_rows uses. Names sent by the
+// agent always travel as parameters, never inside the SQL.
 
-// r = tabla, p = particionada, v = vista, m = vista materializada, f = foránea.
+// r = table, p = partitioned, v = view, m = materialized view, f = foreign.
 const KINDS = ["r", "p", "v", "m", "f"]
 
 export type TableSummary = {
@@ -53,8 +53,8 @@ export async function listTables(
   tx: Tx,
   schemas: string[],
 ): Promise<TableSummary[]> {
-  // `reltuples` es la estimación del planner: -1 si la tabla nunca pasó por
-  // ANALYZE o VACUUM. Contar de verdad sería un seq scan por tabla.
+  // `reltuples` is the planner's estimate: -1 if the table never went through
+  // ANALYZE or VACUUM. A real count would be a seq scan per table.
   return tx<TableSummary[]>`
     select n.nspname as schema,
            c.relname as name,
@@ -77,9 +77,9 @@ export async function listTables(
 }
 
 /**
- * Busca la tabla en el catálogo, por nombre exacto y dentro de la allowlist.
- * Devuelve su oid: de ahí en más nadie vuelve a usar el nombre que mandó el
- * agente para buscar nada.
+ * Looks the table up in the catalog, by exact name and inside the allowlist.
+ * Returns its oid: from there on nobody uses the name the agent sent to look
+ * anything up again.
  */
 export async function resolveTable(
   tx: Tx,
@@ -88,7 +88,7 @@ export async function resolveTable(
   table: string,
 ): Promise<TableSummary & { oid: string }> {
   assertSchemaAllowed(config, schema)
-  const [encontrada] = await tx<(TableSummary & { oid: string })[]>`
+  const [found] = await tx<(TableSummary & { oid: string })[]>`
     select c.oid::text as oid,
            n.nspname as schema,
            c.relname as name,
@@ -108,12 +108,12 @@ export async function resolveTable(
       and c.relname = ${table}
       and c.relkind = any(${KINDS}::text[])
   `
-  if (!encontrada) {
+  if (!found) {
     throw new ToolError(
       `Table "${schema}"."${table}" not found. Use list_tables to see what exists.`,
     )
   }
-  return encontrada
+  return found
 }
 
 export function listColumns(tx: Tx, oid: string): Promise<Column[]> {
@@ -132,29 +132,29 @@ export function listColumns(tx: Tx, oid: string): Promise<Column[]> {
 }
 
 export async function primaryKey(tx: Tx, oid: string): Promise<string[]> {
-  const filas = await tx<{ name: string }[]>`
+  const rows = await tx<{ name: string }[]>`
     select a.attname::text as name
     from pg_catalog.pg_constraint c
-    cross join lateral unnest(c.conkey) with ordinality as k(attnum, orden)
+    cross join lateral unnest(c.conkey) with ordinality as k(attnum, ord)
     join pg_catalog.pg_attribute a
       on a.attrelid = c.conrelid and a.attnum = k.attnum
     where c.conrelid = ${oid}::oid and c.contype = 'p'
-    order by k.orden
+    order by k.ord
   `
-  return filas.map((fila) => fila.name)
+  return rows.map((row) => row.name)
 }
 
 export function listForeignKeys(tx: Tx, oid: string): Promise<ForeignKey[]> {
   return tx<ForeignKey[]>`
     select c.conname::text as name,
-           (select array_agg(a.attname::text order by k.orden)
-              from unnest(c.conkey) with ordinality as k(attnum, orden)
+           (select array_agg(a.attname::text order by k.ord)
+              from unnest(c.conkey) with ordinality as k(attnum, ord)
               join pg_catalog.pg_attribute a
                 on a.attrelid = c.conrelid and a.attnum = k.attnum) as columns,
            fn.nspname::text as references_schema,
            fc.relname::text as references_table,
-           (select array_agg(a.attname::text order by k.orden)
-              from unnest(c.confkey) with ordinality as k(attnum, orden)
+           (select array_agg(a.attname::text order by k.ord)
+              from unnest(c.confkey) with ordinality as k(attnum, ord)
               join pg_catalog.pg_attribute a
                 on a.attrelid = c.confrelid and a.attnum = k.attnum) as references_columns,
            pg_get_constraintdef(c.oid) as definition

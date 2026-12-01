@@ -1,38 +1,38 @@
 import type { Config } from "./config"
 import { GuardError } from "./guard"
 
-// Lo que ve el agente cuando una tool falla. Dos reglas: el mensaje tiene que
-// servirle para corregir la llamada (código y texto de Postgres), y la cadena
-// de conexión no puede aparecer nunca, ni entera ni por partes.
+// What the agent sees when a tool fails. Two rules: the message has to help it
+// fix the call (Postgres code and text), and the connection string can never
+// appear, neither whole nor in parts.
 
-/** Error cuyo mensaje se escribió para el agente y se le puede mostrar tal cual. */
+/** Error whose message was written for the agent and can be shown to it as is. */
 export class ToolError extends Error {
   override name = "ToolError"
 }
 
-function campo(error: object, nombre: string): string | undefined {
-  const valor: unknown = Reflect.get(error, nombre)
-  return typeof valor === "string" && valor !== "" ? valor : undefined
+function field(error: object, name: string): string | undefined {
+  const value: unknown = Reflect.get(error, name)
+  return typeof value === "string" && value !== "" ? value : undefined
 }
 
-function redact(texto: string, config: Config): string {
-  const secretos = new Set<string>([config.databaseUrl])
+function redact(text: string, config: Config): string {
+  const secrets = new Set<string>([config.databaseUrl])
   try {
     const url = new URL(config.databaseUrl)
-    for (const parte of [url.password, url.username, url.hostname]) {
-      if (parte === "") continue
-      secretos.add(parte)
-      secretos.add(decodeURIComponent(parte))
+    for (const part of [url.password, url.username, url.hostname]) {
+      if (part === "") continue
+      secrets.add(part)
+      secrets.add(decodeURIComponent(part))
     }
   } catch {
-    // Una URL que `URL` no entiende igual queda cubierta por el patrón de abajo.
+    // A URL that `URL` cannot parse is still covered by the pattern below.
   }
-  let limpio = texto
-  // De la más larga a la más corta: primero la URL entera, después sus partes.
-  for (const secreto of [...secretos].sort((a, b) => b.length - a.length)) {
-    limpio = limpio.replaceAll(secreto, "[redacted]")
+  let clean = text
+  // Longest to shortest: first the whole URL, then its parts.
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
+    clean = clean.replaceAll(secret, "[redacted]")
   }
-  return limpio.replace(/postgres(?:ql)?:\/\/\S+/gi, "[redacted]")
+  return clean.replace(/postgres(?:ql)?:\/\/\S+/gi, "[redacted]")
 }
 
 export function safeMessage(error: unknown, config: Config): string {
@@ -40,21 +40,21 @@ export function safeMessage(error: unknown, config: Config): string {
     return redact(error.message, config)
   }
   if (error instanceof Error && error.name === "PostgresError") {
-    // Error que devolvió el servidor: sintaxis, permisos, timeout, read-only.
-    const partes = [
-      `Postgres error ${campo(error, "code") ?? "unknown"}: ${error.message}`,
+    // Error returned by the server: syntax, permissions, timeout, read-only.
+    const parts = [
+      `Postgres error ${field(error, "code") ?? "unknown"}: ${error.message}`,
     ]
-    const detalle = campo(error, "detail")
-    const pista = campo(error, "hint")
-    if (detalle) partes.push(`Detail: ${detalle}`)
-    if (pista) partes.push(`Hint: ${pista}`)
-    return redact(partes.join("\n"), config)
+    const detail = field(error, "detail")
+    const hint = field(error, "hint")
+    if (detail) parts.push(`Detail: ${detail}`)
+    if (hint) parts.push(`Hint: ${hint}`)
+    return redact(parts.join("\n"), config)
   }
-  // Cualquier otra cosa es de red o del driver, y sus mensajes suelen citar
-  // host y puerto: sólo sale el código.
-  const codigo = error instanceof Error ? campo(error, "code") : undefined
+  // Anything else comes from the network or the driver, and their messages
+  // tend to quote host and port: only the code goes out.
+  const code = error instanceof Error ? field(error, "code") : undefined
   return redact(
-    `Database unavailable${codigo ? ` (${codigo})` : ""}. Check DATABASE_URL and that the server is reachable.`,
+    `Database unavailable${code ? ` (${code})` : ""}. Check DATABASE_URL, the MCP_PG_SSL settings and that the server is reachable.`,
     config,
   )
 }

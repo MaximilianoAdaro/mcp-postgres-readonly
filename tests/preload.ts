@@ -1,23 +1,24 @@
-// Lo carga el `preload` de `bunfig.toml` antes que cualquier test.
+// Loaded by the `preload` of `bunfig.toml` before any test.
 //
-// La base de la suite es `db-test` de `compose.yaml` (o el servicio de CI, que
-// usa el mismo puerto). `DATABASE_URL_TEST` la cambia; `DATABASE_URL` nunca se
-// lee acá: la suite borra y recrea esquemas, y esa puede ser una base real.
-const puerto = process.env.TEST_PG_PORT || "54329"
-const urlTest =
+// The suite's database is `db-test` of `compose.yaml` (or the CI service,
+// which uses the same port). `DATABASE_URL_TEST` changes it; `DATABASE_URL` is
+// never read here: the suite drops and recreates schemas, and that one may be
+// a real database.
+const port = process.env.TEST_PG_PORT || "54329"
+const testUrl =
   process.env.DATABASE_URL_TEST ||
-  `postgresql://postgres:postgres@127.0.0.1:${puerto}/test`
+  `postgresql://postgres:postgres@127.0.0.1:${port}/test`
 
-// Una URL mal editada no puede borrarle esquemas a una base remota. Si el
-// Postgres de test corre en otro contenedor de la misma red de Docker, su
-// nombre se declara a propósito en TEST_PG_TRUSTED_HOST.
-const host = new URL(urlTest).hostname
-const locales = ["127.0.0.1", "localhost", "::1", "[::1]"]
-const confiable = process.env.TEST_PG_TRUSTED_HOST
-if (!locales.includes(host) && host !== confiable) {
+// A badly edited URL must not drop schemas on a remote database. If the test
+// Postgres runs in another container of the same Docker network, its name is
+// declared on purpose in TEST_PG_TRUSTED_HOST.
+const host = new URL(testUrl).hostname
+const localHosts = ["127.0.0.1", "localhost", "::1", "[::1]"]
+const trustedHost = process.env.TEST_PG_TRUSTED_HOST
+if (!localHosts.includes(host) && host !== trustedHost) {
   throw new Error(
-    `La base de test apunta a '${host}', que no es esta máquina: me niego a correr.`,
+    `The test database points at '${host}', which is not this machine: refusing to run.`,
   )
 }
 
-process.env.DATABASE_URL_TEST = urlTest
+process.env.DATABASE_URL_TEST = testUrl

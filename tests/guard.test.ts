@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { assertSingleSelect, GuardError } from "../src/guard"
 
-describe("assertSingleSelect acepta un único SELECT", () => {
-  const validos = [
+describe("assertSingleSelect accepts a single SELECT", () => {
+  const valid = [
     "select 1",
     "SELECT * FROM shop.customers;",
     "  \n with recent as (select 1) select * from recent",
@@ -11,26 +11,26 @@ describe("assertSingleSelect acepta un único SELECT", () => {
     "select 'it''s; fine'",
     "select 1 -- ; drop table x",
     "select /* ; delete from t */ 1",
-    "select /* anidado /* ; */ ; */ 1",
+    "select /* nested /* ; */ ; */ 1",
     "select $$a; b$$",
     "select $tag$a; $$ b$tag$",
     'select "a;b" from t',
     "select E'a\\'; b'",
-    "-- comentario inicial\nselect 1",
+    "-- leading comment\nselect 1",
     "select $1::int;  ",
   ]
-  for (const sql of validos) {
+  for (const sql of valid) {
     test(JSON.stringify(sql), () => {
       expect(() => assertSingleSelect(sql)).not.toThrow()
     })
   }
 })
 
-describe("assertSingleSelect rechaza todo lo demás", () => {
-  const invalidos: [string, RegExp][] = [
+describe("assertSingleSelect rejects everything else", () => {
+  const invalid: [string, RegExp][] = [
     ["", /empty/i],
     ["   ", /empty/i],
-    ["-- sólo un comentario", /empty/i],
+    ["-- just a comment", /empty/i],
     [";", /empty/i],
     ["select 1; select 2", /single statement/i],
     ["select 1; drop table shop.customers", /single statement/i],
@@ -52,15 +52,15 @@ describe("assertSingleSelect rechaza todo lo demás", () => {
     ["begin", /only SELECT/i],
     ["selectx 1", /only SELECT/i],
     ["copy shop.customers to stdout", /only SELECT/i],
-    ["select 'sin cerrar", /unterminated/i],
-    ["select /* sin cerrar", /unterminated/i],
-    ["select $q$ sin cerrar", /unterminated/i],
-    ['select "sin cerrar', /unterminated/i],
+    ["select 'not closed", /unterminated/i],
+    ["select /* not closed", /unterminated/i],
+    ["select $q$ not closed", /unterminated/i],
+    ['select "not closed', /unterminated/i],
   ]
-  for (const [sql, mensaje] of invalidos) {
+  for (const [sql, message] of invalid) {
     test(JSON.stringify(sql), () => {
       expect(() => assertSingleSelect(sql)).toThrow(GuardError)
-      expect(() => assertSingleSelect(sql)).toThrow(mensaje)
+      expect(() => assertSingleSelect(sql)).toThrow(message)
     })
   }
 })

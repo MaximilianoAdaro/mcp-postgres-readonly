@@ -18,24 +18,24 @@ afterAll(async () => {
 })
 
 describe("list_tables", () => {
-  test("lista tablas y vistas con su estimación de filas", async () => {
+  test("lists tables and views with their row estimate", async () => {
     const { tables } = await tools.listTables({})
-    const porNombre = new Map(tables.map((t) => [t.name, t]))
-    expect(porNombre.get("customers")).toEqual({
+    const byName = new Map(tables.map((t) => [t.name, t]))
+    expect(byName.get("customers")).toEqual({
       schema: "shop",
       name: "customers",
       kind: "table",
       estimated_rows: 5,
       comment: "People who have placed at least one order",
     })
-    expect(porNombre.get("orders")?.estimated_rows).toBe(8)
-    expect(porNombre.get("order_items")?.estimated_rows).toBe(12)
-    expect(porNombre.get("leaky_view")?.kind).toBe("view")
+    expect(byName.get("orders")?.estimated_rows).toBe(8)
+    expect(byName.get("order_items")?.estimated_rows).toBe(12)
+    expect(byName.get("leaky_view")?.kind).toBe("view")
   })
 })
 
 describe("describe_table", () => {
-  test("columnas, tipos y nulabilidad", async () => {
+  test("columns, types and nullability", async () => {
     const out = await tools.describeTable({ schema: "shop", table: "orders" })
     expect(out.columns.map((c) => [c.name, c.type, c.nullable])).toEqual([
       ["id", "integer", false],
@@ -47,7 +47,7 @@ describe("describe_table", () => {
     expect(out.primary_key).toEqual(["id"])
   })
 
-  test("claves foráneas con la tabla y columnas que referencian", async () => {
+  test("foreign keys with the table and columns they reference", async () => {
     const out = await tools.describeTable({ schema: "shop", table: "orders" })
     expect(out.foreign_keys).toEqual([
       {
@@ -56,13 +56,13 @@ describe("describe_table", () => {
         references_schema: "shop",
         references_table: "customers",
         references_columns: ["id"],
-        // Sin esquema: `shop` está en el search_path de la transacción.
+        // Unqualified: `shop` is in the transaction's search_path.
         definition: "FOREIGN KEY (customer_id) REFERENCES customers(id)",
       },
     ])
   })
 
-  test("índices y clave primaria compuesta", async () => {
+  test("indexes and composite primary key", async () => {
     const orders = await tools.describeTable({
       schema: "shop",
       table: "orders",
@@ -79,7 +79,7 @@ describe("describe_table", () => {
 })
 
 describe("query", () => {
-  test("devuelve columnas y filas de un join", async () => {
+  test("returns columns and rows of a join", async () => {
     const out = await tools.query({
       sql: `SELECT c.full_name, count(o.id)::int AS orders
             FROM shop.customers c JOIN shop.orders o ON o.customer_id = c.id
@@ -97,7 +97,7 @@ describe("query", () => {
     })
   })
 
-  test("serializa bigint, bytea, arrays, numeric y fechas a JSON estable", async () => {
+  test("serializes bigint, bytea, arrays, numeric and dates to stable JSON", async () => {
     const out = await tools.query({
       sql: `SELECT b.big, b.payload, b.tags, i.unit_price, c.created_at
             FROM shop.blobs b, shop.order_items i, shop.customers c
@@ -114,7 +114,7 @@ describe("query", () => {
     ])
   })
 
-  test("un error de SQL llega con el código de Postgres", async () => {
+  test("a SQL error arrives with the Postgres code", async () => {
     await expect(
       tools.query({ sql: "SELECT nope FROM shop.customers" }),
     ).rejects.toMatchObject({ code: "42703" })
@@ -122,7 +122,7 @@ describe("query", () => {
 })
 
 describe("sample_rows", () => {
-  test("trae las primeras N filas", async () => {
+  test("brings the first N rows", async () => {
     const out = await tools.sampleRows({
       schema: "shop",
       table: "orders",
@@ -134,14 +134,14 @@ describe("sample_rows", () => {
     expect(out.columns).toEqual(["id", "customer_id", "status", "placed_at"])
   })
 
-  test("por defecto trae hasta 10", async () => {
+  test("by default brings up to 10", async () => {
     const out = await tools.sampleRows({ table: "order_items" })
     expect(out.row_count).toBe(10)
   })
 })
 
 describe("explain", () => {
-  test("devuelve el plan sin ejecutar la query", async () => {
+  test("returns the plan without executing the query", async () => {
     const { plan } = await tools.explain({
       sql: "SELECT * FROM shop.orders WHERE id = 3",
     })
@@ -150,7 +150,7 @@ describe("explain", () => {
     expect(plan).not.toMatch(/actual time/)
   })
 
-  test("acepta un SELECT entre paréntesis", async () => {
+  test("accepts a parenthesized SELECT", async () => {
     const { plan } = await tools.explain({
       sql: "(SELECT id FROM shop.orders) UNION (SELECT id FROM shop.customers)",
     })

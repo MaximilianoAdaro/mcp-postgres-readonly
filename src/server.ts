@@ -13,10 +13,10 @@ import {
   SAMPLE_MAX_LIMIT,
 } from "./tools"
 
-// Registra las cinco tools en MCP. Acá vive sólo el contrato con el agente
-// (nombres, descripciones, esquemas de entrada); la lógica está en `tools.ts`.
+// Registers the five tools in MCP. Only the contract with the agent lives
+// here (names, descriptions, input schemas); the logic is in `tools.ts`.
 
-// Las cinco leen, no cambian nada y no salen de la base configurada.
+// All five read, change nothing and stay inside the configured database.
 const READ_ONLY = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -30,8 +30,9 @@ export function createServer(db: Db, config: Config): McpServer {
   const allowed = config.schemas.join(", ")
   const defaultSchema = config.schemas[0] ?? "public"
 
-  // Un fallo vuelve como resultado de tool con `isError`, no como error de
-  // protocolo: así el agente lo lee y corrige. El texto pasa por `safeMessage`.
+  // A failure comes back as a tool result with `isError`, not as a protocol
+  // error: that way the agent reads it and corrects. The text goes through
+  // `safeMessage`.
   async function respond(
     work: () => Promise<unknown>,
   ): Promise<CallToolResult> {

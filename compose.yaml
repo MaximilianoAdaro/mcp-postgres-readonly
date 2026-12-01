@@ -1,9 +1,9 @@
-# `db-test`: la base descartable de la suite (`bun run db:test:up`).
+# `db-test`: the suite's throwaway database (`bun run db:test:up`).
 #
-# Mismo usuario, base y puerto que el servicio de CI, así la suite corre igual
-# en los dos lados sin variables. El datadir vive en tmpfs: los tests recrean
-# sus esquemas y nada tiene que sobrevivir a un `down`. Desde la imagen 18 lo
-# que se monta es `/var/lib/postgresql` (no `.../data`).
+# Same user, database and port as the CI service, so the suite runs the same on
+# both sides without variables. The datadir lives in tmpfs: the tests recreate
+# their schemas and nothing has to survive a `down`. Since the 18 image, what
+# gets mounted is `/var/lib/postgresql` (not `.../data`).
 services:
   db-test:
     image: postgres:18
@@ -17,6 +17,31 @@ services:
       - /var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  # `db-test-tls`: a Postgres that only accepts TLS, for tests/tls.test.ts.
+  # The entrypoint generates the CA and the certificate on every start and
+  # leaves the public certificates in tests/tls/out (see
+  # tests/tls/entrypoint.sh).
+  db-test-tls:
+    image: postgres:18
+    entrypoint: ["/entrypoint-tls.sh"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: test
+    ports:
+      - "127.0.0.1:${TEST_PG_TLS_PORT:-54330}:5432"
+    volumes:
+      - ./tests/tls/entrypoint.sh:/entrypoint-tls.sh:ro
+      - ./tests/tls/out:/out
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      # Over TCP: during init the temporary server listens only on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d test"]
       interval: 1s
       timeout: 3s
       retries: 30

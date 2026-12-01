@@ -1,9 +1,9 @@
 name: CI
 
-# `verify` es el check requerido de `main`: typecheck, lint y la suite completa
-# (incluido el e2e por stdio) contra un Postgres 18 de servicio. No lo
-# renombres. Cada step lleva su `timeout-minutes`: un `bun test` colgado no
-# tiene que consumir horas de runner.
+# `verify` is the required check of `main`: typecheck, lint and the full suite
+# (including the e2e over stdio) against a Postgres 18 service and another one
+# that only accepts TLS. Do not rename it. Every step carries its
+# `timeout-minutes`: a hung `bun test` must not burn hours of runner time.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -22,7 +22,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Mismo puerto, usuario y base que `db-test` de compose.yaml.
+    # Same port, user and database as `db-test` in compose.yaml.
     services:
       postgres:
         image: postgres:18
@@ -39,13 +39,21 @@ jobs:
           --health-retries 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Sin inputs toma la versión de `packageManager` (package.json).
+      # Without inputs it takes the version from `packageManager` (package.json).
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
         timeout-minutes: 2
       - run: bun run typecheck
         timeout-minutes: 3
       - run: bun run lint
+        timeout-minutes: 2
+      # The TLS Postgres cannot be a `services:` entry: those containers start
+      # before the checkout, with the image's entrypoint and without mounting
+      # repo files, and this one needs tests/tls/entrypoint.sh (it generates
+      # the CA and the certificate) and to leave the CA in tests/tls/out. It
+      # is started from a step with the same `db-test-tls` of compose.yaml
+      # used locally; `--wait` waits for its healthcheck.
+      - run: docker compose up -d --wait db-test-tls
         timeout-minutes: 2
       - run: bun run test
         timeout-minutes: 5
